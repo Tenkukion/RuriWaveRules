@@ -1,27 +1,71 @@
-name: Explicit signed rules publication (disabled until owner activation)
+# RENEWAL.md documents the weekly check, approval requirements and stop conditions.
+name: Signed rules publication and renewal
 on:
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_dispatch:
     inputs:
+      mode:
+        description: Check only never signs. Publish requires all four release fields.
+        type: choice
+        options: [publish, check]
+        default: publish
       version:
         description: New immutable release name
-        required: true
       sequence:
         description: Strictly increasing positive sequence
-        required: true
       issued_at:
         description: UTC ISO timestamp
-        required: true
       expires_at:
         description: UTC ISO timestamp, at most 31 days later
-        required: true
 permissions:
   contents: read
 concurrency:
   group: official-rules-publication
   cancel-in-progress: false
 jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Tenkukion/RuriWaveRules'
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ (steps.manual.outputs.publish == 'true' || (github.event_name == 'schedule' && steps.renew.outputs.due == 'true')) && 'yes' || 'no' }}
+      baseline: ${{ steps.renew.outputs.baseline }}
+    steps:
+      - name: Validate explicit publication request
+        id: manual
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        env:
+          VERSION: ${{ inputs.version }}
+          SEQUENCE: ${{ inputs.sequence }}
+          ISSUED: ${{ inputs.issued_at }}
+          EXPIRES: ${{ inputs.expires_at }}
+        run: |
+          test -n "$VERSION" && test -n "$SEQUENCE" && test -n "$ISSUED" && test -n "$EXPIRES" || exit 1
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        if: github.event_name == 'schedule' || inputs.mode == 'check'
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        if: github.event_name == 'schedule' || inputs.mode == 'check'
+        with:
+          path: site
+          ref: published
+          persist-credentials: false
+      - name: Validate signed baseline and compare exact content
+        if: github.event_name == 'schedule' || inputs.mode == 'check'
+        id: renew
+        working-directory: source
+        run: |
+          set -euo pipefail
+          python3 -B tools/build_release.py validate
+          python3 -B -m unittest discover -s tests -v
+          node --test tests/renewal.test.cjs
+          node tools/renewal.cjs check ../site/dist
   publish:
-    if: github.ref_name == 'main' && vars.RULES_PUBLISH_ENABLED == 'true' && github.repository == vars.OFFICIAL_RULES_REPOSITORY
+    needs: plan
+    if: needs.plan.outputs.publish == 'yes' && github.ref == 'refs/heads/main' && vars.RULES_PUBLISH_ENABLED == 'true' && github.repository == vars.OFFICIAL_RULES_REPOSITORY
     environment: rules-publish
     runs-on: ubuntu-latest
     permissions:
@@ -36,6 +80,7 @@ jobs:
       # First authorized publication may create a normal dedicated branch.
       # No force push, tag mutation, private client checkout or commit deploy.
       - name: Ensure append-only publication branch exists
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -46,16 +91,28 @@ jobs:
         with:
           ref: published
           path: site
+      - name: Recheck renewal after approval and compute a fresh validity window
+        id: fresh
+        if: github.event_name == 'schedule'
+        working-directory: source
+        env:
+          EXPECTED_HASH: ${{ needs.plan.outputs.baseline }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          unset GH_TOKEN
+          node tools/renewal.cjs prepare ../site/dist
       - name: Build, verify, then advance complete static artifact
         working-directory: source
         env:
           RULE_KEY_PEM: ${{ secrets.RULES_ED25519_KEY_PEM }}
           KEY_ID: ${{ vars.RULES_KEY_ID }}
           PUBLIC_KEY: ${{ vars.RULES_PUBLIC_KEY }}
-          RELEASE_VERSION: ${{ inputs.version }}
-          RELEASE_SEQUENCE: ${{ inputs.sequence }}
-          ISSUED_AT: ${{ inputs.issued_at }}
-          EXPIRES_AT: ${{ inputs.expires_at }}
+          RELEASE_VERSION: ${{ steps.fresh.outputs.version || inputs.version }}
+          RELEASE_SEQUENCE: ${{ steps.fresh.outputs.sequence || inputs.sequence }}
+          ISSUED_AT: ${{ steps.fresh.outputs.issued || inputs.issued_at }}
+          EXPIRES_AT: ${{ steps.fresh.outputs.expires || inputs.expires_at }}
         shell: bash
         run: |
           set -euo pipefail
@@ -69,10 +126,16 @@ jobs:
             previous=(--previous-manifest ../previous-manifest.json)
           fi
           python3 -B tools/build_release.py build --output ../site/dist --sequence "$RELEASE_SEQUENCE" --version "$RELEASE_VERSION" --revision "$GITHUB_SHA" --issued-at "$ISSUED_AT" --expires-at "$EXPIRES_AT" --key-file "$key_file" --key-id "$KEY_ID" --expected-public-key "$PUBLIC_KEY" "${previous[@]}"
+      - name: Compare signed output with exact renewal preview
+        if: github.event_name == 'schedule'
+        working-directory: source
+        env:
+          EXPECTED_HASH: ${{ steps.fresh.outputs.preview }}
+        run: node tools/renewal.cjs verify ../site/dist
       - name: Persist immutable release history with a normal commit
         working-directory: site
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ steps.fresh.outputs.version || inputs.version }}
         run: |
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
