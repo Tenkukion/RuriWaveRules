@@ -21,6 +21,7 @@ SEARCH = {'path','method','parameters','root','items','title','reference','forma
 CATALOG = {'root','roads','episodes','title','reference','format','subject','delimited',
            'episodeGroups','nextDataKeys','acquisition'}
 FIELD = {'selector','kind','attribute','template','httpUrl'}
+SOURCE_ID = re.compile(r'native:[a-z0-9][a-z0-9.-]{0,95}')
 
 def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
@@ -44,7 +45,7 @@ def check(condition, message):
 def validate_rule(rule):
     check(isinstance(rule, dict) and not set(rule)-TOP, 'Unknown native contract field')
     check(rule.get('schema') == 1, 'Unsupported native schema')
-    check(re.fullmatch(r'native:[a-z0-9][a-z0-9.-]{0,95}',rule.get('id','')), 'Source identity')
+    check(SOURCE_ID.fullmatch(rule.get('id','')), 'Source identity')
     check(re.fullmatch(r'\d{1,9}(?:\.\d{1,9}){0,5}',rule.get('version','')), 'Source version')
     check(isinstance(rule.get('name'), str) and 0 < len(rule['name']) < 257, 'Source name')
     def origin(url):
@@ -82,8 +83,9 @@ def validate_rule(rule):
 
 def load():
     config=read(ROOT/'catalog.json')
+    check(set(config)=={'schema','namespace','rules','retired'}, 'Unsupported catalog fields')
     check(config['schema']==1 and config['namespace']=='ruriwave.official', 'Repository namespace')
-    check(len(config['rules']) <= 256, 'Source limit')
+    check(isinstance(config['rules'], list) and 1 <= len(config['rules']) <= 256, 'Source limit')
     rules={}; entries=[]; names=set()
     for meta in config['rules']:
         path=(ROOT/meta['file']).resolve()
@@ -94,8 +96,9 @@ def load():
         text=encoded(rule).decode('utf-8');rules[rule['id']]=text;names.add(rule['name'].lower())
         entries.append({k:meta[k] for k in ('id','defaultEnabled','ruleSchema','minimumEngine','maximumEngine')} |
                        {'name':rule['name'],'version':rule['version'],'sha256':digest(text.encode('utf-8'))})
-    bootstrap=config['bootstrapIds'];retired=config['retired']
-    check(len(bootstrap)==12 and len(set(bootstrap))==12 and all(k in rules or k in retired for k in bootstrap), 'Fixed twelve bootstrap')
+    retired=config['retired']
+    check(isinstance(retired, list) and len(retired) <= 512, 'Retired source limit')
+    check(all(isinstance(k, str) and SOURCE_ID.fullmatch(k) for k in retired), 'Retired source identity')
     check(len(set(retired))==len(retired) and not set(retired)&rules.keys(), 'Retired/distributed overlap')
     check(not ({p.name for p in (ROOT/'rules').glob('*.json')} - {Path(m['file']).name for m in config['rules']}), 'Unreferenced rule file')
     return config,rules,entries
@@ -126,8 +129,8 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('command',choices=['validate','build'])
     ap.add_argument('--output',type=Path);ap.add_argument('--sequence',type=int);ap.add_argument('--version')
     ap.add_argument('--revision');ap.add_argument('--issued-at');ap.add_argument('--expires-at')
-    ap.add_argument('--key-file',type=Path);ap.add_argument('--key-id');ap.add_argument('--expected-public-key');ap.add_argument('--client-assets',type=Path)
-    ap.add_argument('--client-dart',type=Path);ap.add_argument('--previous-manifest',type=Path)
+    ap.add_argument('--key-file',type=Path);ap.add_argument('--key-id');ap.add_argument('--expected-public-key')
+    ap.add_argument('--previous-manifest',type=Path)
     args=ap.parse_args();config,rules,entries=load()
     if args.command=='validate': print('VALID_RULES',len(rules));return
     check(args.output is not None and args.sequence is not None and 0<=args.sequence<=0x7fffffff and args.version and args.revision,'Build identity required')
@@ -148,6 +151,10 @@ def main():
         previous=read(args.previous_manifest)
         check(previous['namespace']==config['namespace'] and previous['sequence']<args.sequence, 'Release sequence must advance')
         by_id={e['id']:e for e in previous['rules']}
+        # Every prior identity must still be distributed or explicitly retired.
+        # Moving a retired ID back into the active catalog is an explicit return.
+        missing = (set(by_id) | set(previous['retired'])) - rules.keys() - set(config['retired'])
+        check(not missing, 'Previous IDs must remain active or retired: ' + ', '.join(sorted(missing)))
         for entry in entries:
             old=by_id.get(entry['id'])
             if old:
@@ -184,20 +191,6 @@ def main():
         # A site deployment exposes the complete immutable tree and this entry
         # in one Pages artifact; no commit-triggered live update.
         latest=args.output/'latest.json';latest.write_bytes(envelope)
-    if args.client_assets:
-        check(all(k in rules for k in config['bootstrapIds']), 'A retired bootstrap member requires the previously validated twelve-source release snapshot; do not silently change the fixed bootstrap')
-        selected={k:rules[k] for k in config['bootstrapIds']};client_bundle=encoded(selected)
-        bootstrap=dict(manifest,publisherManifestSha256=digest(payload),bundlePath='rules.json',bundleSha256=digest(client_bundle),bundleBytes=len(client_bundle),rules=[next(e for e in entries if e['id']==k) for k in config['bootstrapIds']])
-        write(args.client_assets/'manifest.json',encoded(bootstrap));write(args.client_assets/'rules.json',client_bundle)
-        write(args.client_assets/'bootstrap.json',encoded(config['bootstrapIds']))
-    if args.client_dart:
-        by_id={m['id']:m for m in config['rules']}
-        files=[Path(by_id[k]['file']).stem for k in config['bootstrapIds']]
-        data='// Generated by RuriWaveRules/tools/build_release.py. Do not edit.\nabstract final class BundledSourceData {\n'
-        data+='  static const officialOrder = '+repr([m['id'] for m in config['rules']])+';\n'
-        data+='  static const files = '+repr(files)+';\n'
-        data+='  static const disabledIds = <String>{'+','.join(repr(k) for k in config['bootstrapIds'] if not by_id[k]['defaultEnabled'])+'};\n}\n'
-        write(args.client_dart,data.encode('utf-8'))
     print('BUILT',args.version,'SIGNED' if args.key_file else 'LOCAL_UNSIGNED_NOT_PUBLISHED')
 
 if __name__=='__main__':main()

@@ -1,20 +1,6 @@
 {
   "schema": 1,
   "namespace": "ruriwave.official",
-  "bootstrapIds": [
-    "native:moonci",
-    "native:sorani",
-    "native:xifan-next",
-    "native:mgnacg",
-    "native:libvio",
-    "native:eacg",
-    "native:dm84",
-    "native:senfun",
-    "native:didahd",
-    "native:vdm",
-    "native:jibi",
-    "native:2kdm"
-  ],
   "rules": [
     {
       "id": "native:moonci",

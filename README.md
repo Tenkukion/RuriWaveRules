@@ -16,10 +16,14 @@ Data-only source rules for the RuriWave NativeRule schema 1 interpreter.
 The application source, user data, internal reports and build/signing material
 do not belong in this repository.
 
-`rules/` contains the sole editable rule documents. `catalog.json` defines stable
-IDs, distribution order, compatibility and installation defaults. Its fixed
-`bootstrapIds` are exactly the approved twelve: expanding the library does not
-expand the application defaults. Never edit generated manifest/bundle by hand.
+`rules/` contains the editable rule documents. The ordered `rules` array in
+`catalog.json` defines each member's stable ID, compatibility and installation
+default. The builder includes every listed member in the manifest and bundle,
+and records withdrawals in `retired`. Edit the source documents and catalog
+together. When comparing against the previous manifest, the builder requires
+every earlier source ID to remain in the active catalog or in `retired`.
+To restore a retired source, move its ID back to the active catalog.
+Never edit a generated release by hand.
 
 Validate: `python tools/build_release.py validate`
 
@@ -47,7 +51,6 @@ The upstream MIT license and copyright notice are included in
 [notices/LICENSE.KazumiRules](notices/LICENSE.KazumiRules). The NativeRule
 uses the site's second catalog slot, observed as the simplified Chinese
 track (`chs`) on the tested titles. A missing second slot yields no episodes.
-Install the entry explicitly from the online rule library.
 
 The Black Cat rule (`native:heimao`) was authored from the public search form, result titles and episode links on <https://www.bmddm.com/>. It follows the site's playback links marked for 播放Ⅱ. The older bmmdmm.com name identifies the same site. This rule configuration is covered by the repository MIT license.
 
@@ -57,14 +60,16 @@ Yinghua (`native:yinhuadm`) was retired following reports of advertising during 
 
 ## Installation contract
 
-- The offline bootstrap contains the fixed twelve. All sixteen current catalog entries default to enabled on installation.
-- New library entries require explicit installation. Update never installs them.
-- Installed updates preserve enablement. Explicit reinstall adopts the install
-  default and clears the deletion exclusion, without duplicate source identity.
-- Retirement stops distribution, not local playback, enablement or installation.
-- Unknown ownership/local edits are conflicts, never implicitly overwritten.
-- Clients adopting the 0.4.0 preference migration apply the approved order and enable installed official sources once. Later user changes to ordering and switches are retained.
-- Playback keeps its source-rule snapshot across episode changes; no hot swap.
+- After first-run consent, current clients install and enable the compatible
+  members of their offline snapshot in release order.
+- On later launches, current clients check for missing compatible sources.
+  They append new entries while preserving user ordering, disabled sources,
+  groups, local edits and deletions. Older clients may require manual import.
+- Updating installed rules keeps user preferences. Explicit reinstallation can
+  restore a deleted source. Retiring a source ends its distribution and leaves
+  installed copies under user control.
+- Playback keeps its source snapshot across episode changes. New rules take
+  effect on a subsequent viewing request.
 
 ## Trust, freshness, replacement and recovery
 
@@ -122,9 +127,10 @@ client migration is not implemented or claimed by this local preparation.
 
 ## Workflow activation
 
-Ordinary pushes/PRs run read-only validation only. `publish.yml` is manual and
-additionally disabled until the owner sets `RULES_PUBLISH_ENABLED=true` and the
-exact `OFFICIAL_RULES_REPOSITORY`. It uses a normal `published` branch commit for
+Ordinary pushes and pull requests run read-only validation. `publish.yml`
+supports manual publication and [scheduled renewal of unchanged releases](RENEWAL.md).
+Publication requires `RULES_PUBLISH_ENABLED=true` and the exact
+`OFFICIAL_RULES_REPOSITORY`. It uses a normal `published` branch commit for
 append-only artifacts, uploads the complete `dist/` tree, then the official Pages
 deployment action exposes that whole artifact. Never overwrite a release name;
 repair with a higher batch sequence and higher changed-rule versions. A failed
@@ -145,17 +151,20 @@ once the owner chooses it, the root license. Their paths, hashes and sizes are
 bound by the signed manifest. Formal signing fails before key use if the root
 LICENSE is missing; the file does not replace the separate owner approval gate.
 
-Keep the initial verified twelve-source release snapshot as the explicit App
-bootstrap input if a later distribution batch retires one of its members; the
-publisher refuses silently substituting another source. The current remote
-directory, not that historical bootstrap, determines online installation and
-maintenance status. No retired rule is removed from an installed client.
+The client maintains the offline snapshot exporter. It takes a complete
+immutable signed release, verifies the publisher signature, approved manifest
+digest, validity window, rule bytes and recipient notices, then preserves the
+original bundle and publisher identity in the application. The publisher
+builder no longer generates application assets or source code. Existing
+signed releases remain immutable.
 
 ## Rights and public-operation gate
 
 Ruri-authored contributions are MIT licensed by the owner's 2026-10-21 decision.
-The three Native configurations moonci/DM84/sorani conservatively retain their
-KazumiRules MIT configuration-input notice; conversion is not a clean-room claim.
+The Native configurations moonci, DM84 and sorani conservatively retain their
+KazumiRules MIT configuration-input notice. Conversion makes no clean-room claim.
+The girigiri configuration (`native:giri`) also uses KazumiRules inputs covered by
+the [upstream MIT notice](notices/LICENSE.KazumiRules).
 Other rules use selected public-page/API observations, without copying a client
 implementation. This does not grant rights to websites, media or trademarks.
 Scoped provenance review and the owner's content/license/account/public-operation

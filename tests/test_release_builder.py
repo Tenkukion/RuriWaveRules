@@ -54,27 +54,133 @@ class BuilderTests(unittest.TestCase):
         rule['version']='99.0';path.write_bytes(builder.encoded(rule))
         self.build('test-2','2',('--previous-manifest',first))
 
-    def test_bootstrap_defaults_follow_catalog(self):
-        config=builder.read(self.root/'catalog.json')
-        for entry in config['rules']:entry['defaultEnabled']=not entry['defaultEnabled']
+    def assert_catalog_release(self, config, previous):
         (self.root/'catalog.json').write_bytes(builder.encoded(config))
-        output=self.root/'client'
-        self.build(extra=('--client-assets',output))
-        manifest=builder.read(output/'manifest.json')
-        self.assertEqual([e['id'] for e in manifest['rules']], config['bootstrapIds'])
-        self.assertEqual([e['defaultEnabled'] for e in manifest['rules']],[next(e['defaultEnabled'] for e in config['rules'] if e['id']==k) for k in config['bootstrapIds']])
-        self.assertEqual(len(manifest['publisherManifestSha256']),64)
+        manifest = builder.read(self.build('test-2', '2', ('--previous-manifest', previous)))
+        bundle = self.root/'out'/manifest['bundlePath']
+        raw = bundle.read_bytes()
+        self.assertEqual(len(raw), manifest['bundleBytes'])
+        self.assertEqual(builder.digest(raw), manifest['bundleSha256'])
+        members = builder.read(bundle)
+        ids = [entry['id'] for entry in config['rules']]
+        self.assertEqual(list(members), ids)
+        self.assertEqual([entry['id'] for entry in manifest['rules']], ids)
+        self.assertEqual(manifest['retired'], config['retired'])
+        for source, entry in zip(config['rules'], manifest['rules']):
+            self.assertEqual(entry['defaultEnabled'], source['defaultEnabled'])
+            text = builder.encoded(builder.read(self.root/source['file']))
+            self.assertEqual(members[entry['id']].encode(), text)
+            self.assertEqual(entry['sha256'], builder.digest(text))
 
-    def test_retirement_can_publish_without_silently_changing_bootstrap(self):
-        config=builder.read(self.root/'catalog.json');config['rules']=[e for e in config['rules'] if e['id']!='native:moonci'];config['retired']=['native:moonci']
-        (self.root/'rules/moonci.json').unlink()
+    def test_reordering_preserves_each_members_installation_default(self):
+        previous = self.build()
+        config = builder.read(self.root/'catalog.json')
+        config['rules'].reverse()
+        for i, entry in enumerate(config['rules']):
+            entry['defaultEnabled'] = i % 2 == 0
+        self.assert_catalog_release(config, previous)
+
+    def test_new_member_uses_catalog_position_without_a_second_list(self):
+        previous = self.build()
+        config = builder.read(self.root/'catalog.json')
+        source = config['rules'][0]
+        added = dict(source, id='native:fixture-extra', file='rules/fixture-extra.json',
+                     defaultEnabled=False)
+        document = dict(builder.read(self.root/source['file']), id=added['id'], name='Fixture Extra')
+        config['rules'].insert(1, added)
+        (self.root/added['file']).write_bytes(builder.encoded(document))
+        self.assert_catalog_release(config, previous)
+
+    def test_retirement_keeps_existing_withdrawals_and_omits_old_member(self):
+        previous = self.build()
+        config = builder.read(self.root/'catalog.json')
+        removed = config['rules'].pop(0)
+        config['retired'].append(removed['id'])
+        (self.root/removed['file']).unlink()
+        self.assert_catalog_release(config, previous)
+
+    def test_source_removed_from_disk_and_catalog_needs_explicit_retirement(self):
+        previous = self.build()
+        config = builder.read(self.root/'catalog.json')
+        removed = config['rules'].pop(1)
+        (self.root/removed['file']).unlink()
         (self.root/'catalog.json').write_bytes(builder.encoded(config))
-        manifest=builder.read(self.build())
-        self.assertEqual([e['id'] for e in manifest['rules']],
-                         [e['id'] for e in config['rules']])
-        self.assertNotIn('native:moonci', [e['id'] for e in manifest['rules']])
-        self.assertEqual(manifest['retired'], ['native:moonci'])
-        with self.assertRaisesRegex(ValueError,'previously validated twelve-source'):self.build(extra=('--client-assets',self.root/'client'))
+        with self.assertRaisesRegex(ValueError, 'Previous IDs must remain active or retired') as error:
+            self.build('test-2', '2', ('--previous-manifest', previous))
+        self.assertIn(removed['id'], str(error.exception))
+        self.assertFalse((self.root/'out/releases/test-2').exists())
+
+    def test_retired_id_must_persist_until_explicitly_restored(self):
+        config = builder.read(self.root/'catalog.json')
+        rule_id = 'native:fixture-return'
+        config['retired'].append(rule_id)
+        (self.root/'catalog.json').write_bytes(builder.encoded(config))
+        previous = self.build()
+        config['retired'].remove(rule_id)
+        (self.root/'catalog.json').write_bytes(builder.encoded(config))
+        with self.assertRaisesRegex(ValueError, rule_id):
+            self.build('test-2', '2', ('--previous-manifest', previous))
+        self.assertFalse((self.root/'out/releases/test-2').exists())
+
+        source = config['rules'][0]
+        returned = dict(source, id=rule_id, file='rules/fixture-return.json')
+        document = dict(builder.read(self.root/source['file']), id=rule_id, name='Fixture Return')
+        config['rules'].append(returned)
+        (self.root/returned['file']).write_bytes(builder.encoded(document))
+        self.assert_catalog_release(config, previous)
+
+    def test_active_catalog_must_be_nonempty_and_bounded(self):
+        config = builder.read(self.root/'catalog.json')
+        for count in (0, 257):
+            with self.subTest(count=count):
+                invalid = dict(config, rules=config['rules'][:1] * count)
+                (self.root/'catalog.json').write_bytes(builder.encoded(invalid))
+                with self.assertRaisesRegex(ValueError, 'Source limit'):
+                    builder.load()
+
+    def test_retired_ids_obey_client_format_and_limit(self):
+        config = builder.read(self.root/'catalog.json')
+        retired = ['native:fixture.' + str(i) for i in range(511)] + ['native:' + 'a' * 96]
+        config['retired'] = retired
+        (self.root/'catalog.json').write_bytes(builder.encoded(config))
+        self.assertEqual(builder.load()[0]['retired'], retired)
+        config['retired'] = retired + ['native:one-more']
+        (self.root/'catalog.json').write_bytes(builder.encoded(config))
+        with self.assertRaisesRegex(ValueError, 'Retired source limit'):
+            builder.load()
+        for bad in ('native:', 'native:Upper', 'native:-bad', 'native:' + 'a' * 97,
+                    'author:foreign', 'native:space here', None):
+            with self.subTest(bad=bad):
+                config['retired'] = [bad]
+                (self.root/'catalog.json').write_bytes(builder.encoded(config))
+                with self.assertRaisesRegex(ValueError, 'Retired source identity'):
+                    builder.load()
+
+    def test_retired_id_cannot_also_be_distributed(self):
+        config = builder.read(self.root/'catalog.json')
+        config['retired'].append(config['rules'][0]['id'])
+        (self.root/'catalog.json').write_bytes(builder.encoded(config))
+        with self.assertRaisesRegex(ValueError, 'Retired/distributed overlap'):
+            builder.load()
+
+    def test_old_bootstrap_field_is_rejected(self):
+        config = builder.read(self.root/'catalog.json')
+        config['bootstrapIds'] = [config['rules'][0]['id']]
+        (self.root/'catalog.json').write_bytes(builder.encoded(config))
+        with self.assertRaisesRegex(ValueError, 'Unsupported catalog fields'):
+            builder.load()
+
+    def test_client_export_options_are_rejected_before_any_output(self):
+        for option in ('--client-assets', '--client-dart'):
+            with self.subTest(option=option):
+                destination = self.root/'client'
+                error = io.StringIO()
+                with self.assertRaises(SystemExit) as failure, contextlib.redirect_stderr(error):
+                    self.build(extra=(option, destination))
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn(option, error.getvalue())
+                self.assertFalse(destination.exists())
+                self.assertFalse((self.root/'out').exists())
 
     def test_duplicate_json_and_rule_path_scope_rejected(self):
         config=builder.read(self.root/'catalog.json');config['rules'][0]['file']='../outside.json'
