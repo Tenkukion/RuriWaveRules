@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 TOP = {'schema','id','name','version','baseUrl','allowedOrigins','search','catalog',
@@ -42,43 +42,160 @@ def read(path):
 def check(condition, message):
     if not condition: raise ValueError(message)
 
+def text_field(value, path, limit=2048):
+    check(isinstance(value, str) and re.search(r'[^\s\ufeff]', value)
+          and '\x00' not in value and len(value.encode('utf-16-le')) <= 2 * limit,
+          f'{path}: expected nonempty text up to {limit} UTF-16 units')
+
+
+def locator_origin(value, path):
+    check(isinstance(value, str) and not re.search(r'[\x00-\x20\\#]', value),
+          f'{path}: expected HTTP(S) URL without fragment')
+    try:
+        uri = urlsplit(value)
+        port = uri.port
+    except ValueError as exc:
+        raise ValueError(f'{path}: invalid authority') from exc
+    check(uri.scheme in ('https', 'http') and uri.hostname and uri.username is None
+          and port != 0, f'{path}: expected HTTP(S) origin without credentials')
+    return f'{uri.scheme}://{uri.netloc}'
+
+
+def unknown_fields(data, allowed, path=''):
+    for key in data:
+        if key not in allowed:
+            raise ValueError(f'{path}{key}: not in the official distribution profile')
+
+
+def json_path(value, path):
+    # Deliberately a distribution subset, not a JSONPath evaluator.
+    # Leave parsing/evaluation to the actual client in the compatibility check.
+    text_field(value, path)
+    check(re.fullmatch(r'\$(?:\.[a-zA-Z_][a-zA-Z_0-9]*|\[(?:0|[1-9][0-9]{0,8}|\*)\])*', value),
+          f'{path}: expected root, simple property, array index or wildcard')
+
+
+def validate_extraction(field, path, fmt, has_subject):
+    check(isinstance(field, dict), f'{path}: expected extraction object')
+    unknown_fields(field, FIELD, path + '.')
+    kind = field.get('kind')
+    check(kind in ('text', 'ownText', 'attribute', 'json'), f'{path}.kind: unsupported extraction')
+    check((kind == 'json') == (fmt == 'json'), f'{path}.kind: incompatible with {fmt} document')
+    selector = field.get('selector')
+    check(isinstance(selector, str), f'{path}.selector: expected string')
+    if kind == 'json':
+        json_path(selector, path + '.selector')
+    check((kind == 'attribute') == ('attribute' in field), f'{path}.attribute: requires attribute kind')
+    if kind == 'attribute':
+        text_field(field['attribute'], path + '.attribute')
+    check(type(field.get('httpUrl', False)) is bool, f'{path}.httpUrl: expected boolean')
+    if 'template' in field:
+        template = field['template']
+        text_field(template, path + '.template')
+        rest = template.replace('{value}', '')
+        if path == 'catalog.reference' and has_subject:
+            rest = rest.replace('{subject}', '')
+        check('{value}' in template and not re.search(r'[{}]', rest),
+              f'{path}.template: require {{value}} and allow {{subject}} only for an episode with catalog.subject')
+
+
+def validate_catalog_shape(catalog, fmt):
+    if 'nextDataKeys' in catalog:
+        keys = catalog['nextDataKeys']
+        check(fmt == 'json' and 'delimited' not in catalog and isinstance(keys, list)
+              and 1 <= len(keys) <= 8
+              and all(isinstance(key, str) and re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_]{0,63}', key)
+                      for key in keys) and len(set(keys)) == len(keys),
+              'catalog.nextDataKeys: require 1-8 distinct identifiers in non-delimited JSON')
+    if 'episodeGroups' in catalog:
+        groups = catalog['episodeGroups']
+        check(fmt == 'html' and isinstance(groups, list) and 1 <= len(groups) <= 32
+              and all(isinstance(s, str) and s.strip() for s in groups)
+              and len(set(groups)) == len(groups),
+              'catalog.episodeGroups: require 1-32 distinct HTML selectors')
+    if 'delimited' in catalog:
+        fields = catalog['delimited']
+        check(fmt == 'json' and isinstance(fields, dict)
+              and set(fields) == {'roadNames', 'roadEpisodes'},
+              'catalog.delimited: require JSON roadNames and roadEpisodes')
+        for key, path in fields.items():
+            json_path(path, 'catalog.delimited.' + key)
+
+
 def validate_rule(rule):
-    check(isinstance(rule, dict) and not set(rule)-TOP, 'Unknown native contract field')
-    check(rule.get('schema') == 1, 'Unsupported native schema')
-    check(SOURCE_ID.fullmatch(rule.get('id','')), 'Source identity')
-    check(re.fullmatch(r'\d{1,9}(?:\.\d{1,9}){0,5}',rule.get('version','')), 'Source version')
-    check(isinstance(rule.get('name'), str) and 0 < len(rule['name']) < 257, 'Source name')
-    def origin(url):
-        u=urlsplit(url)
-        check(u.scheme in ('https','http') and u.hostname and not u.username and not u.password, 'HTTP URL')
-        return f'{u.scheme}://{u.netloc}'
-    origins=rule.get('allowedOrigins',[])
-    check(isinstance(origins,list) and 0 < len(origins) <= 16 and len(set(origins))==len(origins), 'Origins')
-    check(all(origin(o)==o.rstrip('/') and urlsplit(o).path in ('','/') and not urlsplit(o).query for o in origins), 'Origin scope')
-    check(origin(rule['baseUrl']) in [o.rstrip('/') for o in origins], 'Base outside scope')
-    check(rule.get('resolver','browser') in ('browser','embedded'), 'Resolver')
-    check(type(rule.get('blockAds',False)) is bool, 'Ad policy')
-    headers=rule.get('headers',{})
-    check(isinstance(headers,dict) and len({k.lower() for k in headers})==len(headers), 'Headers')
-    check(all(k.lower() in ('user-agent','accept','accept-language','referer') and isinstance(v,str) and '\r' not in v and '\n' not in v for k,v in headers.items()), 'Unsupported headers')
-    for kind,allowed,required in [('search',SEARCH,('path','method','parameters','root','items','title','reference')),
-                                  ('catalog',CATALOG,('root','roads','episodes','title','reference'))]:
-        section=rule.get(kind)
-        check(isinstance(section,dict) and not set(section)-allowed and all(k in section for k in required), 'Section contract')
-        check(section.get('format','html') in ('html','json'), 'Document format')
-        check(section.get('acquisition','http') in ('http','browser'), 'Acquisition')
-        if section.get('acquisition')=='browser': check(section.get('format','html')=='html', 'Browser format')
-        for key in ('title','reference','subject'):
-            if key not in section: continue
-            field=section[key]
-            check(isinstance(field,dict) and not set(field)-FIELD and isinstance(field.get('selector'),str), 'Extraction contract')
-            check(field.get('kind') in ('text','ownText','attribute','json'), 'Extraction kind')
-            check((field['kind']=='attribute')==('attribute' in field), 'Attribute contract')
-            check(type(field.get('httpUrl',False)) is bool, 'Extraction URL flag')
-        if kind=='search':
-            check(section['method'] in ('GET','POST') and isinstance(section['parameters'],dict), 'Search method')
-            check('{query}' in section['parameters'].values(), 'Bounded query')
-            check(all(isinstance(v,str) and (v=='{query}' or ('{' not in v and '}' not in v)) for v in section['parameters'].values()), 'Query template')
+    check(isinstance(rule, dict), 'Expected rule object')
+    if rule.get('schema') == 1:
+        check('mediaReferer' not in rule, 'mediaReferer: requires schema 2')
+        check('roadSelector' not in rule['catalog'], 'catalog.roadSelector: requires schema 2')
+    unknown_fields(rule, TOP)
+    check(type(rule.get('schema')) is int and rule['schema'] == 1, 'Unsupported native schema')
+    check(isinstance(rule.get('id'), str) and SOURCE_ID.fullmatch(rule['id']), 'id: invalid source identity')
+    check(isinstance(rule.get('version'), str)
+          and re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,9}){0,5}', rule['version']),
+          'version: expected dotted decimal components')
+    text_field(rule.get('name'), 'name', 256)
+    check(not re.search(r'^[\s\ufeff]|[\s\ufeff]$', rule['name']), 'name: must be trimmed')
+    text_field(rule.get('baseUrl'), 'baseUrl')
+    origins = rule.get('allowedOrigins')
+    check(isinstance(origins, list) and 1 <= len(origins) <= 16, 'allowedOrigins: expected 1-16 origins')
+    scope = set()
+    for value in origins:
+        origin = locator_origin(value, 'allowedOrigins')
+        check(value in (origin, origin + '/') and origin not in scope, 'allowedOrigins: invalid or duplicate origin')
+        scope.add(origin)
+    check(locator_origin(rule['baseUrl'], 'baseUrl') in scope, 'baseUrl: outside scope')
+    check(rule.get('resolver', 'browser') in ('browser', 'embedded'), 'resolver: unsupported profile')
+    check(type(rule.get('blockAds', False)) is bool, 'blockAds: expected boolean')
+    if 'verificationSelector' in rule:
+        text_field(rule['verificationSelector'], 'verificationSelector')
+    headers = rule.get('headers', {})
+    check(isinstance(headers, dict) and len({k.lower() for k in headers}) == len(headers), 'headers: invalid or duplicate')
+    for key, value in headers.items():
+        check(key.lower() in ('user-agent', 'accept', 'accept-language', 'referer')
+              and isinstance(value, str) and '\r' not in value and '\n' not in value,
+              'headers: unsupported request header')
+        if key.lower() == 'referer':
+            check(locator_origin(value, 'headers.Referer') in scope, 'headers.Referer: outside scope')
+    for kind, allowed, selectors in [('search', SEARCH, ('root', 'items')),
+                                     ('catalog', CATALOG, ('root', 'roads', 'episodes'))]:
+        section = rule.get(kind)
+        check(isinstance(section, dict), f'{kind}: expected object')
+        unknown_fields(section, allowed, kind + '.')
+        fmt = section.get('format', 'html')
+        check(fmt in ('html', 'json'), f'{kind}.format: expected html or json')
+        acquisition = section.get('acquisition', 'http')
+        check(acquisition in ('http', 'browser'), f'{kind}.acquisition: expected http or browser')
+        check(acquisition != 'browser' or fmt == 'html', f'{kind}.format: browser requires HTML')
+        if kind == 'catalog':
+            validate_catalog_shape(section, fmt)
+        for key in selectors:
+            validate = json_path if fmt == 'json' else text_field
+            validate(section.get(key), f'{kind}.{key}')
+        for key in ('title', 'reference', 'subject'):
+            if key == 'subject' and key not in section:
+                continue
+            validate_extraction(section.get(key), f'{kind}.{key}', fmt, 'subject' in section)
+        if kind == 'search':
+            text_field(section.get('path'), 'search.path')
+            path = section['path']
+            check('#' not in path and '\\' not in path and path == path.strip()
+                  and not path.startswith('///'), 'search.path: ambiguous path or fragment')
+            if re.match(r'^[a-zA-Z][a-zA-Z0-9+.-]*:', path):
+                locator_origin(path, 'search.path')
+            try:
+                target = urljoin(rule['baseUrl'], path)
+            except ValueError as exc:
+                raise ValueError('search.path: invalid locator') from exc
+            check(locator_origin(target, 'search.path') in scope,
+                  'search.path: outside scope')
+            method = section.get('method')
+            check(method in ('GET', 'POST'), 'search.method: expected GET or POST')
+            check(acquisition != 'browser' or method == 'GET', 'search.method: browser requires GET')
+            params = section.get('parameters')
+            check(isinstance(params, dict) and len(params) <= 32 and '{query}' in params.values(),
+                  'search.parameters: expected at most 32 parameters and a {query} value')
+            check(all(isinstance(v, str) and (v == '{query}' or not re.search(r'[{}]', v))
+                      for v in params.values()), 'search.parameters: unsupported query template')
     check(len(encoded(rule)) <= 64*1024, 'Rule size')
 
 def load():
@@ -90,9 +207,16 @@ def load():
     for meta in config['rules']:
         path=(ROOT/meta['file']).resolve()
         check(path.is_relative_to((ROOT/'rules').resolve()) and path.suffix=='.json', 'Rule path scope')
-        rule=read(path);validate_rule(rule)
+        try:
+            rule = read(path)
+            validate_rule(rule)
+        except ValueError as error:
+            raise ValueError(f'{path.name}: {error}') from error
         check(rule['id']==meta['id'] and rule['id'] not in rules and rule['name'].lower() not in names,'Duplicate identity/name')
-        check(type(meta['defaultEnabled']) is bool and meta['ruleSchema']==1 and 0 <= meta['minimumEngine'] <= meta['maximumEngine'], 'Compatibility/default')
+        check(type(meta.get('ruleSchema')) is int and meta['ruleSchema'] == 1, 'Rule schema mismatch')
+        bounds = (meta.get('minimumEngine'), meta.get('maximumEngine'))
+        check(type(meta['defaultEnabled']) is bool and all(type(n) is int for n in bounds)
+              and 0 <= bounds[0] <= bounds[1] <= 0x7fffffff, 'Compatibility/default')
         text=encoded(rule).decode('utf-8');rules[rule['id']]=text;names.add(rule['name'].lower())
         entries.append({k:meta[k] for k in ('id','defaultEnabled','ruleSchema','minimumEngine','maximumEngine')} |
                        {'name':rule['name'],'version':rule['version'],'sha256':digest(text.encode('utf-8'))})
@@ -147,6 +271,9 @@ def main():
               'notices':[{'path':f'releases/{args.version}/{name}','sha256':digest(content),'bytes':len(content)}
                          for name,content in notices.items()]}
     payload=encoded(manifest)
+    check(len(payload) <= 160 * 1024, 'Client manifest limit')
+    if args.key_file:
+        text_field(args.key_id, 'keyId', 256)
     if args.previous_manifest:
         previous=read(args.previous_manifest)
         check(previous['namespace']==config['namespace'] and previous['sequence']<args.sequence, 'Release sequence must advance')
@@ -187,6 +314,7 @@ def main():
             verify=subprocess.run(['openssl','pkeyutl','-verify','-rawin','-pubin','-keyform','DER','-inkey',str(pub),'-in',str(inp),'-sigfile',str(sig)],capture_output=True)
             check(verify.returncode==0,'Signature read-back verification failed')
         envelope=encoded({'algorithm':'Ed25519','keyId':args.key_id,'payload':base64.b64encode(payload).decode(), 'signature':base64.b64encode(signature).decode()})
+        check(len(envelope) <= 256 * 1024, 'Client signed envelope limit')
         write(release/'manifest.signed.json',envelope)
         # A site deployment exposes the complete immutable tree and this entry
         # in one Pages artifact; no commit-triggered live update.
