@@ -1,19 +1,76 @@
-# Signed rules renewal
+# 签名发布与续期
 
-The weekly maintenance path extends the manual publication process described in the README. Regular pushes run validation only. Publication is restricted to the original repository, main branch, existing enable switch and protected environments.
+[返回首页](README.md) · [贡献指南](CONTRIBUTING.md) · [字段与兼容性](RULE_CONTRACT.md)
 
-## Weekly checks
+本页供维护者使用。日常修改走 [main 分支校验](.github/workflows/validate.yml)，客户端从 GitHub Pages 读取[最新签名清单](https://tenkukion.github.io/RuriWaveRules/latest.json)。两者之间有独立的[发布工作流](.github/workflows/publish.yml)。
 
-Every Monday at 03:17 UTC, [the publication workflow](.github/workflows/publish.yml) checks the last signed manifest on the published branch. It verifies the public key pinned by the client, the immutable release, bundle and notices. It compares an unsigned rebuild with the previous content, including ordering, enablement, retirement, engine range and licence hashes. Differences require a separately reviewed manual release.
+| 任务 | 入口 | 结果 |
+| --- | --- | --- |
+| 检查投稿 | 普通推送或 Pull Request | 校验规则和测试，不签名 |
+| 核对线上批次 | 在 `main` 手动选择 `check`，发布字段留空 | 检查已签名基线、有效期与差异，不部署 |
+| 内容未变且临近到期 | 每周定时检查 | 满足条件后申请批准，批准后续期 |
+| 规则、排序、默认开关、兼容性或许可有变 | 审阅差异后手动选择 `publish` | 通过独立审批后发布新批次 |
 
-When at most ten days remain, including recovery from expiry, the workflow requests approval in the existing rules-publish environment. A healthy release with more time left never requests signing. The scheduled run has no authority to approve itself.
+## 发布前检查
 
-After approval, the workflow rechecks the main revision and the prior signed envelope. It calculates a new 31-day UTC interval from the signing run, advances the sequence by one, and uses the immutable name `renew-<sequence>`. It verifies the signed bytes against the pre-sign preview before the normal append-only commit and Pages deployment. The client trust key and the per-source versions stay unchanged.
+1. 核对规则出处、许可、兼容性及[本地验证](CONTRIBUTING.md#本地验证)。用[客户端测试样本](RULE_CONTRACT.md#兼容性检查)核对实际读取行为。
+2. 需要预览时，在仓库根目录运行下面的示例。固定时间仅用于复现本地构建，输出到新的空目录，不会生成线上更新入口。
+3. 正式构建时，用 `--previous-manifest` 传入已核验的上一批 `manifest.json`。对比每个 ID、名称、规则版本与撤下记录。不得修改已发布文件或用旧批次覆盖新批次。
 
-## Operations
+```sh
+python -B tools/build_release.py build --output dist/local --sequence 0 --version local-1 --revision LOCAL_PREPARATION --issued-at 2026-10-21T00:00:00Z --expires-at 2026-10-28T00:00:00Z
+```
 
-- To test a check, run the workflow manually on main with mode `check` and leave the release fields empty. This path cannot sign or deploy.
-- For reviewed content changes, select `publish` and supply a new version, a strictly higher sequence, and both UTC timestamps. Manual runs always require separate approval. Review any external approval policy before resuming unattended maintenance.
-- When the release branch advances but Pages deployment fails, review and retry the failed deployment of the existing artifact. Do not overwrite release paths. Compare the live latest.json and the corresponding immutable files after deployment.
-- Monitor scheduled runs and pending deployments. If the schedule is disabled through repository inactivity, review the baseline and re-enable the workflow. A missed deadline does not disable installed rules.
-- To stop publication, set the existing `RULES_PUBLISH_ENABLED` switch to false and cancel pending runs. Keep the signing key restricted to the existing protected environment.
+手动发布须填写未用过的批次名 `version`、严格递增的正整数 `sequence` 以及 UTC 时间 `issued_at` 和 `expires_at`。有效期须大于零且不超过 31 天。每份内容改变的规则也要单独提高 `version`。
+
+## 定期续期
+
+每周一 03:17 UTC（北京时间周一 11:17），工作流检查 `published` 分支上的签名清单、对应的不可变批次、规则包和许可文件。它用客户端信任的公钥验签，重新构建未签名的内容，并逐项比对顺序、默认开关、撤下记录、引擎范围和许可摘要。
+
+- 内容有差异时，转入人工审阅和手动发布。
+- 内容一致且剩余有效期超过 10 天时，检查结束。
+- 内容一致且剩余有效期不超过 10 天（含已过期）时，向受保护的 `rules-publish` 环境请求批准。定时任务不能自行批准。
+
+获批后，工作流重新核对主分支提交和上次签名清单，从本次运行时间起计算 31 天有效期。序号加一，批次名为 `renew-<新序号>`。每条规则的版本与客户端信任的公钥保持不变。签名结果必须与签名前的预览一致。
+
+## 发布与部署
+
+正式发布仅限原仓库的 `main` 分支。须启用 `RULES_PUBLISH_ENABLED=true`，且 `OFFICIAL_RULES_REPOSITORY` 与实际仓库一致。发布和部署分别使用 `rules-publish`、`github-pages` 受保护环境。更改仓库、账号、Pages 设置、签名身份或密钥保管方式须另行核准。
+
+- 工作流使用固定提交的 Actions，并按任务分配权限。私钥取自环境机密 `RULES_ED25519_KEY_PEM`，仅在签名任务的受限临时文件中使用，不进入仓库、日志或制品。`RULES_KEY_ID` 和 `RULES_PUBLIC_KEY` 必须与客户端独立认可的公钥配置一致。
+- 发布工具要求根 [LICENSE](LICENSE) 和[上游声明](notices/LICENSE.KazumiRules)齐全。每批都包含许可文件，路径、长度和摘要写入签名清单。
+- 工作流向 `published` 分支追加新批次，保留 `releases/<版本>/` 历史，再将完整的 `dist/` 作为一个 Pages 制品部署。部署后核对线上 `latest.json` 与对应批次的签名清单、规则包和许可文件。
+- 应用的离线快照由客户端工具从完整签名批次导出。先核验发布方签名、认可的清单摘要、有效期、规则原始内容和许可，再保留原包与发布身份。本仓库的构建工具不生成客户端源码或应用资源。
+
+## 发生故障时
+
+| 情况 | 处理 |
+| --- | --- |
+| 定时任务停用或审批积压 | 核对基线和待处理任务，恢复定时检查。错过期限不会停用已安装的规则 |
+| 已写入发布分支，Pages 部署失败 | 检查并重试同一份完整制品的部署，保留原批次路径 |
+| 新规则需要撤回 | 取回经审阅的旧内容，提高单条规则版本，用更高的批次序号和新有效期重新发布。用户按正常流程确认修复，播放失败不触发自动回退 |
+| 需要停止发布 | 将 `RULES_PUBLISH_ENABLED` 设为 `false`，取消待执行任务，保持密钥访问限制 |
+
+## 客户端如何判断可信版本
+
+签名封装以 Base64 携带清单原始 UTF-8 字节和 Ed25519 签名。客户端按预置的密钥 ID 选取可信公钥。签名覆盖命名空间、序号、版本、有效期、兼容范围和文件摘要。仅有 HTTPS 或文件摘要无法证明发布者身份。
+
+客户端拒绝低于已接受序号的批次，以及序号相同但内容变化的批次。清单已过期、尚未生效或检测到设备时钟倒退时，无法确认是否最新。此时仍可使用已安装的规则。
+
+已接受的序号在接受元数据前独立保存。恢复本地规则备份（`.lkg`）不会降低这个下限。安全记录不可读时停止在线维护，保留本地播放能力。首次使用时，客户端可能无法区分有效期内的新旧签名批次。有效期只能缩短这种风险持续的时间。整份数据目录被替换，或设备时钟与存储受外部控制的情况，不在此保护范围内。
+
+## 更换可信公钥
+
+公钥更换必须通过独立审阅的客户端版本生效。规则仓库不能自行宣布新密钥可信。维护者核准公钥身份后，准备包含 1 至 4 个密钥 ID 的 JSON 对象，值为对应 32 字节原始公钥的 Base64 表示。不要传入私钥。
+
+```sh
+python -B tools/replace_client_trust.py --current client-trust.json --approved-public-keys approved-public-keys.json --revision 2 --output new-client-trust.json
+```
+
+示例假设原 `trustRevision` 为 1，实际必须恰好加一。工具只生成新的待审文件，不合并旧密钥，也不自动启用。过渡期需要同时信任新旧密钥时，应明确列出两者。若旧密钥泄露，应将它移出列表。若旧密钥遗失，已装规则仍可使用，新客户端可独立预置获准的新公钥。
+
+复核客户端的 `assets/official-rules/trust.json`，验证新旧签名的接受与拒绝、历史重放及本地规则保留，再走客户端候选验收和发布流程。更换公钥不降低已接受的序号下限。若受信发布方已耗尽序号或规则版本范围，仅替换公钥无法恢复，需要针对事件单独审阅客户端迁移方案。当前工具不提供远程重置。
+
+## 首次发布记录
+
+本仓库于 2026-10-21 首次启用签名发布和 Pages。初始批次为 `2026.10.21-1`，序号为 `1`，对应[源码提交](https://github.com/Tenkukion/RuriWaveRules/commit/b79a2b912cd34e234e34d94e4c205c60df85cd5b)。首次授权涵盖经核对的规则、许可、仓库、Pages 及专用签名配置，未授权公开客户端源码或改变客户端许可。当前批次以验签结果为准。
