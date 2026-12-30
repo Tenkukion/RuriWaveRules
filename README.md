@@ -31,7 +31,7 @@ RuriWaveRules 是琉璃波（RuriWave）的播放规则库。每份 JSON 描述�
 | 来源 | 规则版本 | 文件更新日期 |
 | --- | --- | --- |
 | [moonci · Ruri](rules/moonci.json) | 1 | 2026-10-21 |
-| [girigiri 愛動漫 · Ruri](rules/giri.json) | 1 | 2026-11-26 |
+| [girigiri 愛動漫 · Ruri](rules/giri.json) | 2 | 2026-12-31 |
 | [sorani · Ruri](rules/sorani.json) | 1 | 2026-10-21 |
 | [稀饭 Next · Ruri](rules/xifan-next.json) | 1 | 2026-10-21 |
 | [MGN 橘子动漫 · Ruri](rules/mgnacg.json) | 1 | 2026-10-21 |
