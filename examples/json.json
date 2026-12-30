@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "native:example-json",
+  "name": "示例动画站（接口）",
+  "version": "1",
+  "baseUrl": "https://example.invalid/",
+  "allowedOrigins": ["https://example.invalid"],
+  "search": {
+    "method": "GET",
+    "path": "/search",
+    "parameters": {"q": "{query}"},
+    "format": "json",
+    "root": "$",
+    "items": "$.items[*]",
+    "title": {"kind": "json", "selector": "$.title"},
+    "reference": {"kind": "json", "selector": "$.url"}
+  },
+  "catalog": {
+    "format": "json",
+    "root": "$",
+    "roads": "$.lines[*]",
+    "episodes": "$.episodes[*]",
+    "title": {"kind": "json", "selector": "$.title"},
+    "reference": {"kind": "json", "selector": "$.url"}
+  },
+  "resolver": "browser"
+}

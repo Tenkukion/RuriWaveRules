@@ -2,7 +2,7 @@
 
 [返回首页](README.md) · [贡献指南](CONTRIBUTING.md) · [发布维护手册](RENEWAL.md)
 
-本页说明官方规则库接受的 `NativeRule` 格式。编辑规则时，可以同时打开 [moonci 的 HTML 示例](rules/moonci.json)、[sorani 的 JSON 示例](rules/sorani.json)和[校验程序](tools/build_release.py)。
+本页说明琉璃波播放规则库接受的 `NativeRule` 格式。第一次写规则，可以从[图文教程](examples/README.md)开始。实际配置见 [moonci 的 HTML 示例](rules/moonci.json)和 [sorani 的 JSON 示例](rules/sorani.json)。
 
 ## 先分清四种版本
 
@@ -104,7 +104,7 @@ HTML 用 CSS 选择器定位元素。`kind` 可用 `text`（包含子元素的�
 
 单条规则序列化后最多 64 KiB，整包最多 4 MiB，清单最多 160 KiB，签名封装最多 256 KiB。
 
-部分客户端能理解下表字段，但当前官方发布工具会拒绝它们。旧客户端即使引擎编号相同，也可能因未知字段拒绝整批兼容更新。扩展格式前需要先能可靠地区分支持它的客户端。
+部分客户端能理解下表字段，但[本仓库的发布工具](tools/build_release.py)目前会拒绝它们。旧客户端即使引擎编号相同，也可能因未知字段拒绝整批兼容更新。扩展格式前需要先能可靠地区分支持它的客户端。
 
 | 字段 | 需要额外验证的行为 |
 | --- | --- |

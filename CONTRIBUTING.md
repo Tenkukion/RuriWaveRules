@@ -2,7 +2,7 @@
 
 [返回首页](README.md) · [字段与兼容性](RULE_CONTRACT.md) · [发布维护手册](RENEWAL.md)
 
-修复一个来源时，先在 [catalog.json](catalog.json) 中查找它的 ID，按 `file` 指向的路径打开规则。每个文件对应一个来源。文件名区分大小写，例如 `native:dm84` 对应 [rules/DM84.json](rules/DM84.json)。
+第一次写规则，可以从[图文教程和两个模板](examples/README.md)开始。修复已有来源时，直接在[来源列表](README.md#来源列表)点名称打开文件。也可以在 [catalog.json](catalog.json) 中查找 ID，按 `file` 指向的路径打开规则。文件名区分大小写，例如 `native:dm84` 对应 [rules/DM84.json](rules/DM84.json)。
 
 ## 先确定哪一步出了问题
 
@@ -14,7 +14,7 @@
 | 点了第 2 集却打开第 1 集 | `catalog.reference`、`subject`、`template` | 对照两集的播放页地址，检查作品、线路和集号是否正确 |
 | 播放页正确，视频仍无法加载 | `resolver`、站点响应和访问条件 | 分开记录页面能否打开、是否出现验证、播放器是否出画 |
 
-报告问题时，可以复制下面这几行。保留复现所需的最少信息，截图先遮住账号和个人记录。请勿粘贴 Cookie、令牌、完整请求头或带签名的播放链接。
+先查看[已有反馈](https://github.com/Tenkukion/RuriWaveRules/issues)。如果还没有人报告同一问题，可以[填写中文反馈表](https://github.com/Tenkukion/RuriWaveRules/issues/new?template=source.yml)。在已有讨论中补充情况时，可以复制下面这几行。只保留复现所需的信息，截图先遮住账号和个人记录。请勿粘贴 Cookie、令牌、完整请求头或带签名的播放链接。
 
 ```text
 来源名称或 ID     [填写来源]
@@ -62,7 +62,16 @@
 
 ## 本地验证
 
-在仓库根目录运行。快速检查只需要 Python 3，完整测试还会用到 Node.js。若系统的 Python 命令是 `python3`，请将下面的 `python` 换成 `python3`。
+在仓库根目录运行。推荐使用 Python 3.10 或更新版本，完整测试还会用到 Node.js。若系统的 Python 命令是 `python3`，请将下面的 `python` 换成 `python3`。
+
+**检查单条规则**　将最后一个参数换成自己的文件路径。草稿可以放在仓库外，无需登记到发布目录。工具只读本地文件，按发布工具的字段约束检查，不访问站点。
+
+```sh
+python -B tools/check_rule.py examples/html.json
+python -B tools/check_rule.py examples/json.json
+```
+
+**检查整个目录**　规则进入 `rules/` 并登记到 `catalog.json` 后，再检查文件引用、重复名称、ID 和版本匹配。
 
 ```sh
 python -B tools/build_release.py validate
@@ -84,6 +93,15 @@ node --test tests/renewal.test.cjs
 从 `main` 建立分支，修改后向本仓库提交 Pull Request。写明受影响的来源、原有现象、改动依据和验证结果。新增来源或引用上游配置时，附上出处、可核对的版本和许可说明。
 
 只提交规则、目录及确有必要的文档或测试。不要提交站点内容、用户数据、凭据、构建目录或签名产物。合并后由维护者核对客户端兼容性并另行发布。
+
+### 同步首页列表
+
+规则或目录改动提交后，在具有完整历史的 Git 仓库中运行以下命令。它按目录生成来源名、文件链接、版本和最后提交日期，只更新首页的表格区域。将 README 的差异一并提交，无需手工抄写第二份名单。
+
+```sh
+python -B tools/update_readme.py
+python -B tools/update_readme.py --check
+```
 
 ## 配置出处
 

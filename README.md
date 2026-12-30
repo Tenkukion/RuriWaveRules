@@ -7,8 +7,9 @@ RuriWaveRules 是琉璃波（RuriWave）的播放规则库。每份 JSON 描述�
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 在手机或电脑上使用规则 | [导入、更新和恢复来源](#在琉璃波里使用) |
-| 看懂一条规则 | [从搜索词读到播放页](#看懂一条规则) |
-| 排查搜不到、少集或打不开的问题 | [按出错步骤定位](CONTRIBUTING.md#先确定哪一步出了问题) |
+| 找到某个站点的规则 | [来源列表](#来源列表) |
+| 搜不到、少集或打不开 | [排查问题](CONTRIBUTING.md#先确定哪一步出了问题) · [反馈来源问题](https://github.com/Tenkukion/RuriWaveRules/issues/new?template=source.yml) |
+| 第一次写规则 | [图文教程](examples/README.md) · [网页模板](examples/html.json) · [接口模板](examples/json.json) |
 | 修改或新增来源 | [贡献指南](CONTRIBUTING.md) · [字段与兼容性](RULE_CONTRACT.md) |
 | 维护签名发布和定期续期 | [发布维护手册](RENEWAL.md) |
 
@@ -21,6 +22,31 @@ RuriWaveRules 是琉璃波（RuriWave）的播放规则库。每份 JSON 描述�
 「添加规则仓库」用于接入其他作者的仓库。使用本库时，无需把本页网址填进去。
 
 正在播放时，切集沿用本次播放开始时的规则。要试用刚更新的规则，请退出本次播放后重新打开作品。检查更新失败或清单过期时，已安装的规则仍可使用。
+
+## 来源列表
+
+点击名称查看对应的 JSON 文件。表格按 [catalog.json](catalog.json) 的顺序生成。日期取自规则文件的 Git 提交记录，与应用收到更新的日期可能不同，也不代表站点当天经过实测。
+
+<!-- sources:start -->
+| 来源 | 规则版本 | 文件更新日期 |
+| --- | --- | --- |
+| [moonci · Ruri](rules/moonci.json) | 1 | 2026-10-21 |
+| [girigiri 愛動漫 · Ruri](rules/giri.json) | 1 | 2026-11-26 |
+| [sorani · Ruri](rules/sorani.json) | 1 | 2026-10-21 |
+| [稀饭 Next · Ruri](rules/xifan-next.json) | 1 | 2026-10-21 |
+| [MGN 橘子动漫 · Ruri](rules/mgnacg.json) | 1 | 2026-10-21 |
+| [LIBVIO · Ruri](rules/libvio.json) | 1 | 2026-10-21 |
+| [MXdm · Ruri](rules/mxdm.json) | 1 | 2026-11-25 |
+| [E-ACG · Ruri](rules/eacg.json) | 1 | 2026-10-21 |
+| [黑猫动漫 · Ruri](rules/heimao.json) | 1 | 2026-11-26 |
+| [555电影 · Ruri](rules/k91.json) | 1 | 2026-11-26 |
+| [DM84 · Ruri](rules/DM84.json) | 1 | 2026-10-21 |
+| [森之屋动漫 · Ruri](rules/senfun.json) | 1 | 2026-10-21 |
+| [嘀嗒影视 · Ruri](rules/didahd.json) | 1 | 2026-10-21 |
+| [VDM · Ruri](rules/vdm.json) | 1 | 2026-10-21 |
+| [叽哔动漫 · Ruri](rules/jibi.json) | 1 | 2026-10-21 |
+| [2k动漫 · Ruri](rules/2kdm.json) | 1 | 2026-10-21 |
+<!-- sources:end -->
 
 ## 看懂一条规则
 
@@ -41,11 +67,13 @@ RuriWaveRules 是琉璃波（RuriWave）的播放规则库。每份 JSON 描述�
 
 这些例子展示规则写法。站点可能改版，文件通过校验也不能保证站点一直可用。
 
-想动手试试？在仓库根目录运行下面的命令，检查目录和所有规则。只需 Python 3，无需安装客户端。
+在仓库根目录运行下面的命令，就能用 Python 3 离线检查一份规则。将文件名替换成你自己的草稿即可，无需安装客户端。
 
 ```sh
-python -B tools/build_release.py validate
+python -B tools/check_rule.py examples/html.json
 ```
+
+要检查整个来源目录，见[本地验证](CONTRIBUTING.md#本地验证)。
 
 ## 常见问题
 

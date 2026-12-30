@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "native:example-html",
+  "name": "示例动画站（网页）",
+  "version": "1",
+  "baseUrl": "https://example.invalid/",
+  "allowedOrigins": ["https://example.invalid"],
+  "search": {
+    "method": "GET",
+    "path": "/search",
+    "parameters": {"q": "{query}"},
+    "root": "main",
+    "items": "a.show",
+    "title": {"selector": "", "kind": "text"},
+    "reference": {"selector": "", "kind": "attribute", "attribute": "href"}
+  },
+  "catalog": {
+    "root": "main",
+    "roads": ".line",
+    "episodes": "a.episode",
+    "title": {"selector": "", "kind": "text"},
+    "reference": {"selector": "", "kind": "attribute", "attribute": "href"}
+  },
+  "resolver": "browser"
+}

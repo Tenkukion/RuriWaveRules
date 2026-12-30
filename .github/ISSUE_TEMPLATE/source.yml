@@ -1,0 +1,47 @@
+name: 播放来源反馈
+description: 搜不到作品、分集缺失、播放错误或其他规则问题
+title: "[来源反馈] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里的内容会公开。请先移除个人资料、Cookie、令牌和带签名的播放链接，不要上传完整日志。
+  - type: input
+    id: source
+    attributes:
+      label: 来源名称或 ID
+      placeholder: 例如 moonci 或 native:moonci
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: 平台和客户端版本
+      placeholder: 例如 Android 或 Windows，附上版本号
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 哪一步遇到问题？
+      options:
+        - 导入或更新来源
+        - 搜索作品
+        - 查看线路或分集
+        - 打开播放页或切集
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: episode
+    attributes:
+      label: 作品、线路和集数
+      placeholder: 若是搜索问题，填写实际使用的关键词即可
+  - type: textarea
+    id: details
+    attributes:
+      label: 怎样能看到这个问题？
+      description: 写明操作步骤、希望看到的结果，以及实际发生了什么。
+      placeholder: 搜索某部作品后进入详情，在第二条线路点第 2 集，实际播放了第 1 集。
+    validations:
+      required: true
