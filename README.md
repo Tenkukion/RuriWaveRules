@@ -12,7 +12,7 @@ are under `releases/2026.10.21-1/`. Always verify signatures and validity instea
 of treating this README as a freshness assertion. Ordinary commits still do not
 publish a new rules release.
 
-Data-only source rules for the RuriWave NativeRule schema 1 interpreter.
+Data-only source rules for the RuriWave NativeRule interpreter.
 The application source, user data, internal reports and build/signing material
 do not belong in this repository.
 
@@ -57,6 +57,34 @@ The Black Cat rule (`native:heimao`) was authored from the public search form, r
 The 555 rule (`native:k91`) was authored from the public search form, the search card's Play link and the active episode panel on <https://555k91.com/>. The site chooses the default line per title. Line names observed include 极速蓝光-b and 极速蓝光-R. This rule configuration is covered by the repository MIT license.
 
 Yinghua (`native:yinhuadm`) was retired following reports of advertising during playback. Previous signed batches retain the original MIT-licensed rule. Locally installed copies can be disabled in source management.
+
+## Optional schema 2 fields
+
+Use integer `schema` 2 in the rule and matching `ruleSchema` 2 in its catalog
+entry when declaring either or both fields below. Keep the manifest schema and
+engine range at 1. Older interpreters skip that member during installation.
+Schema 1 accepts neither field.
+
+This example shows only the changed fields in an HTTPS browser rule.
+
+```json
+{
+  "schema": 2,
+  "mediaReferer": "pageOnly",
+  "catalog": {
+    "format": "json",
+    "subject": {"kind": "json", "selector": "$.id"},
+    "reference": {"kind": "json", "selector": "$.id", "template": "/show/{subject}/play/{value}"},
+    "roadSelector": {"parameter": "source", "lines": {"Main": "A-1", "Backup": "B_2"}}
+  }
+}
+```
+
+`pageOnly` keeps the implicit Referer on page requests and cannot accompany
+an explicit Referer header. A JSON road selector maps 1–32 known names to
+distinct codes for one query parameter, `source` or `line`. Rows use `code`
+or, when absent, `name`. The client checks positive decimal IDs and the same
+title across the item, catalog and episode page at runtime.
 
 ## Installation contract
 

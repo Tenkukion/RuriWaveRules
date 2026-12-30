@@ -16,10 +16,10 @@ from urllib.parse import urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 TOP = {'schema','id','name','version','baseUrl','allowedOrigins','search','catalog',
-       'headers','verificationSelector','resolver','blockAds'}
+       'headers','verificationSelector','resolver','blockAds','mediaReferer'}
 SEARCH = {'path','method','parameters','root','items','title','reference','format','acquisition'}
 CATALOG = {'root','roads','episodes','title','reference','format','subject','delimited',
-           'episodeGroups','nextDataKeys','acquisition'}
+           'episodeGroups','nextDataKeys','acquisition','roadSelector'}
 FIELD = {'selector','kind','attribute','template','httpUrl'}
 SOURCE_ID = re.compile(r'native:[a-z0-9][a-z0-9.-]{0,95}')
 
@@ -41,6 +41,28 @@ def read(path):
 
 def check(condition, message):
     if not condition: raise ValueError(message)
+
+def validate_road_selector(rule):
+    catalog = rule['catalog']
+    selector = catalog['roadSelector']
+    check(isinstance(selector, dict) and set(selector) == {'parameter', 'lines'}
+          and selector['parameter'] in ('source', 'line'), 'Road selector contract')
+    lines = selector['lines']
+    check(isinstance(lines, dict) and 1 <= len(lines) <= 32, 'Road selector lines')
+    for name, code in lines.items():
+        # Match the interpreter's UTF-16 length and trim semantics, including BOM.
+        check(isinstance(name, str) and 0 < len(name.encode('utf-16-le')) <= 128
+              and not re.search(r'^[\s\ufeff]|[\s\ufeff]$|[\x00-\x1f\x7f]', name), 'Road name')
+        check(isinstance(code, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,32}', code), 'Road code')
+    check(len(set(lines.values())) == len(lines), 'Duplicate road code')
+    check(urlsplit(rule['baseUrl']).scheme == 'https' and rule.get('resolver', 'browser') == 'browser'
+          and catalog.get('format') == 'json' and 'delimited' not in catalog and 'episodeGroups' not in catalog
+          and catalog.get('subject', {}).get('kind') == catalog['reference']['kind'] == 'json',
+          'Road selector requires an HTTPS browser rule with a JSON catalog')
+    slug = r'[a-zA-Z][a-zA-Z0-9_-]{0,31}'
+    template = catalog['reference'].get('template')
+    check(isinstance(template, str) and re.fullmatch('/' + slug + r'/\{subject\}/' + slug + r'/\{value\}', template),
+          'Road selector episode template')
 
 def text_field(value, path, limit=2048):
     check(isinstance(value, str) and re.search(r'[^\s\ufeff]', value)
@@ -128,7 +150,7 @@ def validate_rule(rule):
         check('mediaReferer' not in rule, 'mediaReferer: requires schema 2')
         check('roadSelector' not in rule['catalog'], 'catalog.roadSelector: requires schema 2')
     unknown_fields(rule, TOP)
-    check(type(rule.get('schema')) is int and rule['schema'] == 1, 'Unsupported native schema')
+    check(type(rule.get('schema')) is int and rule['schema'] in (1, 2), 'Unsupported native schema')
     check(isinstance(rule.get('id'), str) and SOURCE_ID.fullmatch(rule['id']), 'id: invalid source identity')
     check(isinstance(rule.get('version'), str)
           and re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,9}){0,5}', rule['version']),
@@ -196,6 +218,14 @@ def validate_rule(rule):
                   'search.parameters: expected at most 32 parameters and a {query} value')
             check(all(isinstance(v, str) and (v == '{query}' or not re.search(r'[{}]', v))
                       for v in params.values()), 'search.parameters: unsupported query template')
+    # Older clients skip incompatible members before parsing the rule document.
+    selector = 'roadSelector' in rule['catalog']
+    check((rule['schema'] == 2) == (selector or 'mediaReferer' in rule), 'Rule schema and fields disagree')
+    if 'mediaReferer' in rule:
+        check(rule['mediaReferer'] == 'pageOnly' and not any(k.lower() == 'referer' for k in headers),
+              'Invalid media Referer policy')
+    if selector:
+        validate_road_selector(rule)
     check(len(encoded(rule)) <= 64*1024, 'Rule size')
 
 def load():
@@ -213,10 +243,10 @@ def load():
         except ValueError as error:
             raise ValueError(f'{path.name}: {error}') from error
         check(rule['id']==meta['id'] and rule['id'] not in rules and rule['name'].lower() not in names,'Duplicate identity/name')
-        check(type(meta.get('ruleSchema')) is int and meta['ruleSchema'] == 1, 'Rule schema mismatch')
-        bounds = (meta.get('minimumEngine'), meta.get('maximumEngine'))
-        check(type(meta['defaultEnabled']) is bool and all(type(n) is int for n in bounds)
-              and 0 <= bounds[0] <= bounds[1] <= 0x7fffffff, 'Compatibility/default')
+        check(type(meta.get('ruleSchema')) is int and meta['ruleSchema']==rule['schema'], 'Rule schema mismatch')
+        minimum, maximum = meta.get('minimumEngine'), meta.get('maximumEngine')
+        check(type(meta['defaultEnabled']) is bool and type(minimum) is int and type(maximum) is int
+              and 0 <= minimum <= maximum <= 0x7fffffff, 'Compatibility/default')
         text=encoded(rule).decode('utf-8');rules[rule['id']]=text;names.add(rule['name'].lower())
         entries.append({k:meta[k] for k in ('id','defaultEnabled','ruleSchema','minimumEngine','maximumEngine')} |
                        {'name':rule['name'],'version':rule['version'],'sha256':digest(text.encode('utf-8'))})

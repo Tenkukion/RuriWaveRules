@@ -15,6 +15,92 @@ spec=importlib.util.spec_from_file_location('builder',ROOT/'tools/build_release.
 builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
 
 
+def sample_rule():
+    return {
+        'schema': 2, 'id': 'native:sample', 'name': 'Sample', 'version': '1',
+        'baseUrl': 'https://example.invalid/', 'allowedOrigins': ['https://example.invalid'],
+        'search': {
+            'path': '/find', 'method': 'GET', 'parameters': {'q': '{query}'},
+            'root': 'body', 'items': 'a', 'title': {'kind': 'text', 'selector': ''},
+            'reference': {'kind': 'attribute', 'selector': '', 'attribute': 'href'},
+        },
+        'catalog': {
+            'format': 'json', 'root': '$', 'roads': '$.roads[*]', 'episodes': '$.episodes[*]',
+            'subject': {'kind': 'json', 'selector': '$.id'},
+            'title': {'kind': 'json', 'selector': '$.title'},
+            'reference': {'kind': 'json', 'selector': '$.id', 'template': '/show/{subject}/play/{value}'},
+            'roadSelector': {'parameter': 'source', 'lines': {'Main': 'A-1', 'Backup': 'B_2'}},
+        },
+    }
+
+
+class RuleSchemaTests(unittest.TestCase):
+    def test_extensions_are_independent_and_require_schema_two(self):
+        rule = sample_rule()
+        builder.validate_rule(rule)
+        with self.assertRaises(ValueError):
+            builder.validate_rule(dict(rule, schema=1))
+        rule['mediaReferer'] = 'pageOnly'
+        builder.validate_rule(rule)
+        del rule['catalog']['roadSelector']
+        rule['resolver'] = 'embedded'
+        builder.validate_rule(rule)
+        for schema in (True, 1, 2.0, '2', 3):
+            with self.subTest(schema=schema), self.assertRaises(ValueError):
+                builder.validate_rule(dict(rule, schema=schema))
+        for policy in (None, False, 'inherit', 'pageOnly '):
+            with self.subTest(policy=policy), self.assertRaises(ValueError):
+                builder.validate_rule(dict(rule, mediaReferer=policy))
+        with self.assertRaises(ValueError):
+            builder.validate_rule(dict(rule, headers={'ReFeReR': rule['baseUrl']}))
+        del rule['mediaReferer']
+        with self.assertRaises(ValueError):
+            builder.validate_rule(rule)
+        builder.validate_rule(dict(rule, schema=1))
+
+    def test_selector_requires_known_parameters_and_unique_bounded_lines(self):
+        rule = sample_rule()
+        selector = rule['catalog']['roadSelector']
+        lines = {str(n): str(n) for n in range(31)}
+        lines['😀' * 32] = 'a' * 32
+        selector.update(parameter='line', lines=lines)
+        builder.validate_rule(rule)
+        invalid = [None, {}, {'lines': lines}, dict(selector, parameter='other'), dict(selector, extra=True)]
+        for bad in (None, [], {}, dict(lines, more='more'), {'A': '1', 'B': '1'},
+                    {'A': None}, {'A': []}, {'A': ''}, {'A': 'a' * 33}, {'A': 'a&b'}, {'A': 'a\n'}):
+            invalid.append(dict(selector, lines=bad))
+        for name in ('', ' X', 'X\u3000', '\ufeffX', 'A\x00B', 'A\x7fB', '😀' * 32 + '!'):
+            invalid.append(dict(selector, lines={name: 'A'}))
+        for value in invalid:
+            with self.subTest(selector=value), self.assertRaises(ValueError):
+                rule['catalog']['roadSelector'] = value
+                builder.validate_rule(rule)
+
+    def test_selector_requires_browser_json_and_a_bounded_episode_template(self):
+        rule = sample_rule()
+        for change in ({'resolver': 'embedded'}, {'baseUrl': 'http://example.invalid/',
+                                                  'allowedOrigins': ['http://example.invalid']}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                builder.validate_rule(dict(rule, **change))
+        catalog = rule['catalog']
+        field = {'kind': 'text', 'selector': ''}
+        for change in ({'format': 'html'}, {'delimited': {}}, {'episodeGroups': []},
+                       {'subject': field}, {'reference': dict(catalog['reference'], kind='text')}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                builder.validate_rule(dict(rule, catalog=dict(catalog, **change)))
+        for template in (None, '/1/{subject}/play/{value}', '/show/{value}/play/{subject}',
+                         '/' + 'a' * 33 + '/{subject}/play/{value}', '/show/{subject}/play/{value}?line=A',
+                         'https://other.invalid/show/{subject}/play/{value}'):
+            with self.subTest(template=template), self.assertRaises(ValueError):
+                catalog['reference']['template'] = template
+                builder.validate_rule(rule)
+        catalog['reference']['template'] = '/show_1/{subject}/play-2/{value}'
+        builder.validate_rule(rule)
+        del catalog['subject']
+        with self.assertRaises(ValueError):
+            builder.validate_rule(rule)
+
+
 class BuilderTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(prefix='ruri-public-rules-test-',dir=os.environ.get('RURI_RULE_TEST_TMP'))
@@ -39,6 +125,57 @@ class BuilderTests(unittest.TestCase):
             [row['id'] for row in json.loads(first)['rules']],
             [row['id'] for row in catalog['rules']])
         self.assertFalse((self.root/'out/latest.json').exists())
+
+    def test_member_schema_matches_document_before_building_a_mixed_bundle(self):
+        _, original, _ = builder.load()
+        path = self.root/'catalog.json'
+        catalog = builder.read(path)
+        rule = sample_rule()
+        entry = dict(id=rule['id'], file='rules/sample.json', defaultEnabled=False,
+                     minimumEngine=1, maximumEngine=1, ruleSchema=1)
+        catalog['rules'].append(entry)
+        (self.root/entry['file']).write_bytes(builder.encoded(rule))
+        for schema in (1, 2.0, True):
+            entry['ruleSchema'] = schema
+            path.write_bytes(builder.encoded(catalog))
+            with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, 'schema mismatch'):
+                builder.load()
+        entry['ruleSchema'] = 2
+        path.write_bytes(builder.encoded(catalog))
+        manifest = builder.read(self.build())
+        self.assertEqual(manifest['schema'], 1)
+        self.assertEqual([row['ruleSchema'] for row in manifest['rules']],
+                         [row['ruleSchema'] for row in catalog['rules']])
+        self.assertEqual(manifest['rules'][-1]['minimumEngine'], 1)
+        self.assertEqual(manifest['rules'][-1]['maximumEngine'], 1)
+        bundle = builder.read(self.root/'out'/manifest['bundlePath'])
+        self.assertEqual(json.loads(bundle.pop(rule['id'])), rule)
+        self.assertEqual(bundle, original)
+        del rule['catalog']['roadSelector']
+        rule['schema'] = 1
+        (self.root/entry['file']).write_bytes(builder.encoded(rule))
+        with self.assertRaisesRegex(ValueError, 'schema mismatch'):
+            builder.load()
+
+    def test_engine_bounds_require_ordered_metadata_integers(self):
+        path = self.root/'catalog.json'
+        catalog = builder.read(path)
+        entry = catalog['rules'][0]
+        for minimum, maximum in ((0, 0), (0, 0x7fffffff), (0x7fffffff, 0x7fffffff)):
+            entry.update(minimumEngine=minimum, maximumEngine=maximum)
+            path.write_bytes(builder.encoded(catalog))
+            builder.load()
+        for field in ('minimumEngine', 'maximumEngine'):
+            for bad in (False, True, 1.0, 1.5, '1', None, -1, 0x80000000):
+                with self.subTest(field=field, bad=bad), self.assertRaisesRegex(ValueError, 'Compatibility'):
+                    entry.update(minimumEngine=0, maximumEngine=0x7fffffff)
+                    entry[field] = bad
+                    path.write_bytes(builder.encoded(catalog))
+                    builder.load()
+        entry.update(minimumEngine=2, maximumEngine=1)
+        path.write_bytes(builder.encoded(catalog))
+        with self.assertRaisesRegex(ValueError, 'Compatibility'):
+            builder.load()
 
     def test_changed_content_cannot_overwrite_existing_release(self):
         manifest=self.build();first=manifest.read_bytes()
